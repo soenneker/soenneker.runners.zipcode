@@ -1,6 +1,5 @@
 ﻿using System;
 using System.Collections.Generic;
-using System.Data;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
@@ -32,65 +31,42 @@ public sealed class ExcelFileReaderUtil : IExcelFileReaderUtil
     {
         _logger.LogInformation("Retrieving unique Zip codes from XLS...");
 
-        var result = new HashSet<string>();
-
-        await using (FileStream stream = _fileUtil.OpenRead(path, log: false))
+        await using FileStream stream = _fileUtil.OpenRead(path, log: false);
+        using IExcelDataReader reader = ExcelReaderFactory.CreateReader(stream);
+        do
         {
-            // Use ExcelDataReader to read the XLS file
-            using (IExcelDataReader? reader = ExcelReaderFactory.CreateReader(stream))
+            cancellationToken.ThrowIfCancellationRequested();
+            if (reader.Name is not ("ZIP_DETAIL" or "ZIP_Locale") || !reader.Read())
+                continue;
+
+            int zipColumn = -1;
+            for (int column = 0; column < reader.FieldCount; column++)
             {
-                // The result can be read into a DataSet
-                DataSet dataSet = reader.AsDataSet();
-
-                // Alternatively, you can loop through the rows and columns
-                // in each DataTable in the DataSet
-                foreach (DataTable table in dataSet.Tables)
+                if (reader.GetValue(column)?.ToString()?.Trim() == "DELIVERY ZIPCODE")
                 {
-                    if (table.TableName != "ZIP_DETAIL" && table.TableName != "ZIP_Locale")
-                        continue;
-
-                    if (table.Rows.Count == 0)
-                        continue;
-
-                    int zipColumn = -1;
-                    for (int column = 0; column < table.Columns.Count; column++)
-                    {
-                        if (table.Rows[0][column].ToString()?.Trim() == "DELIVERY ZIPCODE")
-                        {
-                            zipColumn = column;
-                            break;
-                        }
-                    }
-
-                    if (zipColumn < 0)
-                        throw new InvalidDataException("The USPS workbook is missing the DELIVERY ZIPCODE column.");
-
-                    var count = 0;
-
-                    foreach (DataRow row in table.Rows)
-                    {
-                        count++;
-
-                        if (count == 1)
-                            continue;
-
-                        var deliveryZip = row[zipColumn].ToString()?.Trim();
-
-                        if (!string.IsNullOrEmpty(deliveryZip))
-                            result.Add(deliveryZip.PadLeft(5, '0'));
-                    }
-
-                    _logger.LogDebug("Completed parsing Zip codes");
-
-                    string linesPath = await _pathUtil.GetRandomTempFilePath("txt", cancellationToken);
-
-                    await _fileUtil.WriteAllLines(linesPath, result, true, cancellationToken);
-
-                    return linesPath;
+                    zipColumn = column;
+                    break;
                 }
-
-                throw new Exception("Unable to parse data file, address immediately");
             }
-        }
+
+            if (zipColumn < 0)
+                throw new InvalidDataException("The USPS workbook is missing the DELIVERY ZIPCODE column.");
+
+            var result = new HashSet<string>(StringComparer.Ordinal);
+            while (reader.Read())
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                string? deliveryZip = reader.GetValue(zipColumn)?.ToString()?.Trim();
+                if (!string.IsNullOrEmpty(deliveryZip))
+                    result.Add(deliveryZip.PadLeft(5, '0'));
+            }
+
+            _logger.LogDebug("Completed parsing Zip codes");
+            string linesPath = await _pathUtil.GetRandomTempFilePath("txt", cancellationToken);
+            await _fileUtil.WriteAllLines(linesPath, result, true, cancellationToken);
+            return linesPath;
+        } while (reader.NextResult());
+
+        throw new Exception("Unable to parse data file, address immediately");
     }
 }
