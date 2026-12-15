@@ -32,7 +32,6 @@ public class UspsDownloadUtilTests : HostedUnitTest
 
     //[LocalOnly]
     [Skip("Manual")]
-    [Test]
     public async ValueTask Download_should_download()
     {
         string result = await _util.Download();
