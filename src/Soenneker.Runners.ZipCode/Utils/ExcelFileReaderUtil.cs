@@ -52,7 +52,9 @@ public sealed class ExcelFileReaderUtil : IExcelFileReaderUtil
             if (zipColumn < 0)
                 throw new InvalidDataException("The USPS workbook is missing the DELIVERY ZIPCODE column.");
 
-            var result = new HashSet<string>(StringComparer.Ordinal);
+            // Bound the initial allocation by the five-digit ZIP space, even for oversized sheet dimensions.
+            int capacity = Math.Clamp(reader.RowCount - 1, 0, 100_000);
+            var result = new HashSet<string>(capacity, StringComparer.Ordinal);
             while (reader.Read())
             {
                 cancellationToken.ThrowIfCancellationRequested();

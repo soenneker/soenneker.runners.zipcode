@@ -18,6 +18,7 @@ namespace Soenneker.Runners.ZipCode.Utils;
 
 public sealed class UspsDownloadUtil : IUspsDownloadUtil
 {
+    private static readonly Uri _pageUri = new("https://postalpro.usps.com/ZIP_Locale_Detail");
     private readonly ILogger<UspsDownloadUtil> _logger;
     private readonly IHttpClientCache _httpClientCache;
     private readonly IFileDownloadUtil _fileDownloadUtil;
@@ -35,16 +36,16 @@ public sealed class UspsDownloadUtil : IUspsDownloadUtil
     public async ValueTask<string> Download(CancellationToken cancellationToken = default)
     {
         HttpClient client = await _httpClientCache.Get(nameof(UspsDownloadUtil), cancellationToken: cancellationToken).NoSync();
-        string html = await client.GetStringAsync("https://postalpro.usps.com/ZIP_Locale_Detail", cancellationToken).NoSync();
+        string html = await client.GetStringAsync(_pageUri, cancellationToken).NoSync();
         HtmlParser parser = await _angleSharpParser.Get(cancellationToken).NoSync();
         using IDocument document = await parser.ParseDocumentAsync(html, cancellationToken).NoSync();
         Uri? workbookUri = null;
         foreach (IElement link in document.QuerySelectorAll("a[href]"))
         {
-            if (!Uri.TryCreate(new Uri("https://postalpro.usps.com/ZIP_Locale_Detail"), link.GetAttribute("href"), out Uri? candidate))
+            if (!Uri.TryCreate(_pageUri, link.GetAttribute("href"), out Uri? candidate))
                 continue;
 
-            string fileName = Path.GetFileName(candidate.AbsolutePath);
+            ReadOnlySpan<char> fileName = Path.GetFileName(candidate.AbsolutePath.AsSpan());
             if (candidate.Scheme == Uri.UriSchemeHttps && candidate.Host == "postalpro.usps.com" &&
                 (fileName.Equals("ZIP_Locale_Detail.xls", StringComparison.OrdinalIgnoreCase) ||
                  fileName.Equals("ZIP_Locale_Detail.xlsx", StringComparison.OrdinalIgnoreCase)))
@@ -68,7 +69,7 @@ public sealed class UspsDownloadUtil : IUspsDownloadUtil
         _logger.LogInformation("Downloading https://postalpro.usps.com/ZIP_Locale_Detail to get the HTML so we can find the last updated date...");
 
         HttpClient client = await _httpClientCache.Get(nameof(UspsDownloadUtil), cancellationToken: cancellationToken).NoSync();
-        using HttpResponseMessage message = await client.GetAsync("https://postalpro.usps.com/ZIP_Locale_Detail", cancellationToken).NoSync();
+        using HttpResponseMessage message = await client.GetAsync(_pageUri, cancellationToken).NoSync();
         message.EnsureSuccessStatusCode();
         string html = await message.Content.ReadAsStringAsync(cancellationToken).NoSync();
 
@@ -88,7 +89,7 @@ public sealed class UspsDownloadUtil : IUspsDownloadUtil
             using IDocument document = await parser.ParseDocumentAsync(html, cancellationToken).NoSync();
             foreach (IElement dateElement in document.QuerySelectorAll("div.mb-2"))
             {
-                if (DateTime.TryParse(dateElement.TextContent.Trim(), CultureInfo.GetCultureInfo("en-US"),
+                if (DateTime.TryParse(dateElement.TextContent.AsSpan().Trim(), CultureInfo.GetCultureInfo("en-US"),
                         DateTimeStyles.None, out DateTime date))
                     return date;
             }
