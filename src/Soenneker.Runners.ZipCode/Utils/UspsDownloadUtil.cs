@@ -42,7 +42,12 @@ public sealed class UspsDownloadUtil : IUspsDownloadUtil
         Uri? workbookUri = null;
         foreach (IElement link in document.QuerySelectorAll("a[href]"))
         {
-            if (!Uri.TryCreate(_pageUri, link.GetAttribute("href"), out Uri? candidate))
+            string? href = link.GetAttribute("href");
+            // Encoded paths still need URI resolution before the file name can be checked.
+            if (href is null || (!href.Contains('%') && !href.Contains(".xls", StringComparison.OrdinalIgnoreCase)))
+                continue;
+
+            if (!Uri.TryCreate(_pageUri, href, out Uri? candidate))
                 continue;
 
             ReadOnlySpan<char> fileName = Path.GetFileName(candidate.AbsolutePath.AsSpan());
